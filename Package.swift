@@ -38,6 +38,13 @@ let package = Package(
                 .target(name: "Number"),
                 .product(name: "UniqueString", package: "uniquestring"),
             ]),
+        .executableTarget(
+            name: "Benchmarks",
+            dependencies: [
+                .target(name: "Number"),
+                .product(name: "UniqueString", package: "uniquestring"),
+            ],
+            path: "./Benchmarks"),
     ]
 )
 

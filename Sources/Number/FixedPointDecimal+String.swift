@@ -148,8 +148,8 @@ extension FixedPointDecimal {
 // MARK: - Formatting
 
 extension FixedPointDecimal {
-    @inline(always)
-    private func writeDescription(into buffer: UnsafeMutablePointer<UInt8>) -> Range<Int> {
+    @inlinable
+    internal func writeDescription(into buffer: UnsafeMutablePointer<UInt8>) -> Range<Int> {
         let pairs: StaticString = """
         0001020304050607080910111213141516171819202122232425262728293031323334353637383940414243444546474849\
         5051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899
@@ -200,24 +200,30 @@ extension FixedPointDecimal {
         return start..<end
     }
 
-    public func write(to output: inout UniqueArray<UInt8>) {
-        withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 24) { scratch in
-            let pointer = scratch.baseAddress.unsafelyUnwrapped
+    @inlinable
+    internal func withDescription<R: ~Copyable>(
+        _ body: (UnsafePointer<UInt8>, Int) -> R
+    ) -> R {
+        var scratch = InlineArray<24, UInt8>(repeating: 0)
+        return withUnsafeMutableBytes(of: &scratch) { raw in
+            let pointer = raw.baseAddress!.assumingMemoryBound(to: UInt8.self)
             let range = writeDescription(into: pointer)
-            let bytes = UnsafeBufferPointer(
-                start: pointer + range.lowerBound,
-                count: range.count)
+            return body(UnsafePointer(pointer) + range.lowerBound, range.count)
+        }
+    }
+
+    @inlinable
+    public func write(to output: inout UniqueArray<UInt8>) {
+        withDescription { pointer, count in
+            let bytes = UnsafeBufferPointer(start: pointer, count: count)
             output.append(copying: bytes.span)
         }
     }
 
+    @inlinable
     public func string() -> UniqueString {
-        withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 24) { scratch in
-            let pointer = scratch.baseAddress.unsafelyUnwrapped
-            let range = writeDescription(into: pointer)
-            let bytes = UnsafeBufferPointer(
-                start: pointer + range.lowerBound,
-                count: range.count)
+        withDescription { pointer, count in
+            let bytes = UnsafeBufferPointer(start: pointer, count: count)
             return UniqueString(copying: bytes.span)
         }
     }

@@ -165,10 +165,8 @@ measure("parse") {
 }
 
 measure("format") {
-    var count: UInt64 = 0
     let text = a.string()
-    text.withUTF8Span { count = UInt64($0.count) }
-    return count
+    return UInt64(text.utf8Count)
 }
 
 print("sink: \(Sink.value)")

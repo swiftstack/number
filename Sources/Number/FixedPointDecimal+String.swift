@@ -27,72 +27,76 @@ extension FixedPointDecimal {
         }
 
         var integerPart: UInt64 = 0
-        var digits = 0
+        var integerDigits = 0
         while index < bytes.count, bytes[index] != .period {
-            let byte = bytes[index]
-            guard byte >= .zero && byte <= .nine else {
+            let digit = bytes[index] &- .zero
+            guard digit <= 9 else {
                 return nil
             }
-            let (multiplied, overflow1) = integerPart
-                .multipliedReportingOverflow(by: 10)
-            let (added, overflow2) = multiplied.addingReportingOverflow(
-                UInt64(byte &- .zero))
-            guard !overflow1, !overflow2 else {
-                return nil
+            if integerDigits < 10 {
+                integerPart = integerPart &* 10 &+ UInt64(digit)
+            } else {
+                let (multiplied, overflow1) = integerPart
+                    .multipliedReportingOverflow(by: 10)
+                guard !overflow1 else {
+                    return nil
+                }
+                let (added, overflow2) = multiplied.addingReportingOverflow(
+                    UInt64(digit))
+                guard !overflow2 else {
+                    return nil
+                }
+                integerPart = added
             }
-            integerPart = added
-            digits += 1
+            integerDigits += 1
             index += 1
         }
 
         var fractionPart: UInt64 = 0
-        var fractionDigits = 0
         var fractionInputDigits = 0
         if index < bytes.count, bytes[index] == .period {
             index += 1
-            while index < bytes.count, fractionDigits < 8 {
-                let byte = bytes[index]
-                guard byte >= .zero && byte <= .nine else {
+            while index < bytes.count, fractionInputDigits < 8 {
+                let digit = bytes[index] &- .zero
+                guard digit <= 9 else {
                     return nil
                 }
-                fractionPart = fractionPart &* 10 &+ UInt64(byte &- .zero)
-                fractionDigits += 1
+                fractionPart = fractionPart &* 10 &+ UInt64(digit)
                 fractionInputDigits += 1
                 index += 1
+            }
+            if fractionInputDigits < 8 {
+                fractionPart &*= UInt64(
+                    Self.powerOf10(8 - fractionInputDigits))
             }
             var roundingDigit: UInt8 = 0
             var hasTrailingNonZero = false
             if index < bytes.count {
-                let byte = bytes[index]
-                guard byte >= .zero && byte <= .nine else {
+                let digit = bytes[index] &- .zero
+                guard digit <= 9 else {
                     return nil
                 }
-                roundingDigit = byte &- .zero
+                roundingDigit = digit
                 index += 1
                 while index < bytes.count {
-                    let rest = bytes[index]
-                    guard rest >= .zero && rest <= .nine else {
+                    let rest = bytes[index] &- .zero
+                    guard rest <= 9 else {
                         return nil
                     }
-                    if rest != .zero {
+                    if rest != 0 {
                         hasTrailingNonZero = true
                     }
                     index += 1
                 }
             }
-            while fractionDigits < 8 {
-                fractionPart &*= 10
-                fractionDigits += 1
-            }
             if roundingDigit > 5
-                || (roundingDigit == 5 && hasTrailingNonZero)
-                || (roundingDigit == 5 && !hasTrailingNonZero
-                    && fractionPart % 2 != 0)
+                || (roundingDigit == 5
+                    && (hasTrailingNonZero || fractionPart & 1 != 0))
             {
                 fractionPart &+= 1
             }
         }
-        guard digits > 0 || fractionInputDigits > 0 else {
+        guard integerDigits > 0 || fractionInputDigits > 0 else {
             return nil
         }
         if fractionPart >= UInt64(Self.scaleFactor) {
@@ -144,52 +148,77 @@ extension FixedPointDecimal {
 // MARK: - Formatting
 
 extension FixedPointDecimal {
-    public func write(to output: inout UniqueArray<UInt8>) {
-        let negative = _storage < 0
+    @inline(always)
+    private func writeDescription(into buffer: UnsafeMutablePointer<UInt8>) -> Range<Int> {
+        let pairs: StaticString = """
+        0001020304050607080910111213141516171819202122232425262728293031323334353637383940414243444546474849\
+        5051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899
+        """
+        let table = pairs.utf8Start
         let magnitude = _storage.magnitude
-        let integer = magnitude / UInt64(Self.scaleFactor)
-        let fraction = UInt32(magnitude % UInt64(Self.scaleFactor))
-        if negative {
-            output.append(.hyphenMinus)
+        var intPart = magnitude / UInt64(Self.scaleFactor)
+        var fracPart = UInt32(truncatingIfNeeded: magnitude % UInt64(Self.scaleFactor))
+        var end = 15
+        if fracPart != 0 {
+            var index = 24
+            for _ in 0..<4 {
+                let quotient = fracPart / 100
+                let twoDigits = Int(truncatingIfNeeded: fracPart &- quotient &* 100)
+                index &-= 2
+                buffer[index] = table[2 &* twoDigits]
+                buffer[index &+ 1] = table[2 &* twoDigits &+ 1]
+                fracPart = quotient
+            }
+            end = 24
+            while buffer[end &- 1] == .zero {
+                end &-= 1
+            }
+            buffer[15] = .period
         }
-        if integer == 0 {
-            output.append(.zero)
+        var start = 15
+        while intPart >= 100 {
+            let quotient = intPart / 100
+            let twoDigits = Int(truncatingIfNeeded: intPart &- quotient &* 100)
+            start &-= 2
+            buffer[start] = table[2 &* twoDigits]
+            buffer[start &+ 1] = table[2 &* twoDigits &+ 1]
+            intPart = quotient
+        }
+        if intPart >= 10 {
+            let twoDigits = Int(truncatingIfNeeded: intPart)
+            start &-= 2
+            buffer[start] = table[2 &* twoDigits]
+            buffer[start &+ 1] = table[2 &* twoDigits &+ 1]
         } else {
-            var digits = InlineArray<20, UInt8>(repeating: 0)
-            var count = 0
-            var remaining = integer
-            while remaining > 0 {
-                digits[count] = .zero &+ UInt8(remaining % 10)
-                count += 1
-                remaining /= 10
-            }
-            while count > 0 {
-                count -= 1
-                output.append(digits[count])
-            }
+            start &-= 1
+            buffer[start] = .zero &+ UInt8(truncatingIfNeeded: intPart)
         }
-        guard fraction != 0 else {
-            return
+        if _storage < 0 {
+            start &-= 1
+            buffer[start] = .hyphenMinus
         }
-        output.append(.period)
-        var digits = InlineArray<8, UInt8>(repeating: 0)
-        var remaining = fraction
-        for index in stride(from: 7, through: 0, by: -1) {
-            digits[index] = .zero &+ UInt8(remaining % 10)
-            remaining /= 10
-        }
-        var end = 8
-        while end > 0 && digits[end &- 1] == .zero {
-            end &-= 1
-        }
-        for index in 0..<end {
-            output.append(digits[index])
+        return start..<end
+    }
+
+    public func write(to output: inout UniqueArray<UInt8>) {
+        withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 24) { scratch in
+            let pointer = scratch.baseAddress.unsafelyUnwrapped
+            let range = writeDescription(into: pointer)
+            let bytes = UnsafeBufferPointer(
+                start: pointer + range.lowerBound,
+                count: range.count)
+            output.append(copying: bytes.span)
         }
     }
 
     public func string() -> UniqueString {
-        var output = UniqueArray<UInt8>()
-        write(to: &output)
-        return UniqueString(taking: output)
+        withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 24) { scratch in
+            let pointer = scratch.baseAddress.unsafelyUnwrapped
+            let range = writeDescription(into: pointer)
+            let bytes = UnsafeBufferPointer(
+                start: pointer + range.lowerBound,
+                count: range.count)
+            return UniqueString(copying: bytes.span)
+        }
     }
 }

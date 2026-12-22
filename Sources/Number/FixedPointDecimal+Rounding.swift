@@ -8,6 +8,7 @@ extension FixedPointDecimal {
         case toNearestOrAwayFromZero
     }
 
+    @inlinable
     public func rounded(
         scale: Int = 0,
         _ mode: RoundingMode = .toNearestOrEven
@@ -68,6 +69,7 @@ extension FixedPointDecimal {
         self = rounded(scale: scale, mode)
     }
 
+    @inlinable
     public func rounded(_ mode: RoundingMode = .toNearestOrEven) -> Self {
         rounded(scale: 0, mode)
     }

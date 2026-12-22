@@ -5,21 +5,28 @@ import UniqueString
 ///
 /// Values are stored as `value * 10^8`. Arithmetic traps on overflow, matching
 /// `Int`; overflow-reporting and wrapping variants are available.
+@frozen
 public struct FixedPointDecimal: Sendable, BitwiseCopyable {
     @usableFromInline
     internal var _storage: Int64
 
-    public static let fractionalDigitCount = 8
-    public static let scaleFactor: Int64 = 100_000_000
+    @inlinable
+    public static var fractionalDigitCount: Int { 8 }
 
+    @inlinable
+    public static var scaleFactor: Int64 { 100_000_000 }
+
+    @inlinable
     public init() {
         self._storage = 0
     }
 
+    @inlinable
     public init(rawValue: Int64) {
         self._storage = rawValue
     }
 
+    @inlinable
     public var rawValue: Int64 {
         _storage
     }
@@ -70,6 +77,8 @@ public struct FixedPointDecimal: Sendable, BitwiseCopyable {
         return Self.fractionalDigitCount - trailingZeros
     }
 
+    @inlinable
+    @usableFromInline
     internal static func powerOf10(_ exponent: Int) -> Int64 {
         switch exponent {
         case 0: return 1
@@ -96,6 +105,7 @@ public struct FixedPointDecimal: Sendable, BitwiseCopyable {
         }
     }
 
+    @inlinable
     internal static func rawValue(
         magnitude: UInt64,
         negative: Bool
